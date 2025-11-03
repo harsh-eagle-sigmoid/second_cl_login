@@ -1,0 +1,23 @@
+# Node & Next.js
+node_modules/
+.next/
+out/
+.env
+.env.local
+.env.development
+.env.production
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.env/
+.env.*
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/
+
+# Other
+*.log
