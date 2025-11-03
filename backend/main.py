@@ -1,133 +1,96 @@
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from jose import jwk, jwt
+from jose import jwt, jwk
 from jose.utils import base64url_decode
 from cachetools import TTLCache
 import requests
 import os
-from dotenv import load_dotenv
 import time
+from dotenv import load_dotenv
 
-# ------------------------------------------------------------
-# ✅ Load environment variables
-# ------------------------------------------------------------
 load_dotenv()
 
-# ------------------------------------------------------------
-# ✅ FastAPI app setup
-# ------------------------------------------------------------
-app = FastAPI(title="Cognito Auth Backend", version="1.0")
-
-# Allow frontend (Next.js) to call backend
-origins = [
-    "http://localhost:3000",  # Next.js app
-]
+app = FastAPI()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=["http://localhost:3000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# ------------------------------------------------------------
-# ✅ Cognito configuration (from unified .env)
-# ------------------------------------------------------------
-REGION = os.getenv("COGNITO_REGION")
-USER_POOL_ID = os.getenv("COGNITO_USER_POOL_ID")
-APP_CLIENT_ID = os.getenv("COGNITO_CLIENT_ID")
-COGNITO_DOMAIN = os.getenv("COGNITO_DOMAIN")
+COGNITO_REGION = os.getenv("COGNITO_REGION")
+COGNITO_USER_POOL_ID = os.getenv("COGNITO_USER_POOL_ID")
+COGNITO_CLIENT_ID = os.getenv("COGNITO_CLIENT_ID")
 
-# Validate required settings
-missing_vars = [var for var in ["COGNITO_REGION", "COGNITO_USER_POOL_ID", "COGNITO_CLIENT_ID"] if not os.getenv(var)]
-if missing_vars:
-    raise Exception(f"❌ Missing required Cognito environment variables: {', '.join(missing_vars)}")
+AZURE_TENANT_ID = os.getenv("AZURE_TENANT_ID")
+AZURE_CLIENT_ID = os.getenv("AZURE_CLIENT_ID")
 
-# JWKS URL to fetch Cognito public keys
-COGNITO_KEYS_URL = f"https://cognito-idp.{REGION}.amazonaws.com/{USER_POOL_ID}/.well-known/jwks.json"
+jwks_cache = TTLCache(maxsize=10, ttl=3600)
 
-# Cache JWKS for 1 hour
-jwks_cache = TTLCache(maxsize=1, ttl=3600)
+def get_jwks(jwks_url: str):
+    if jwks_url not in jwks_cache:
+        res = requests.get(jwks_url)
+        res.raise_for_status()
+        jwks_cache[jwks_url] = res.json()["keys"]
+    return jwks_cache[jwks_url]
 
-
-# ------------------------------------------------------------
-# ✅ Fetch and cache JWKS
-# ------------------------------------------------------------
-def get_jwks():
-    """Fetch and cache Cognito JSON Web Keys (JWKS)."""
-    if "keys" not in jwks_cache:
-        response = requests.get(COGNITO_KEYS_URL)
-        response.raise_for_status()
-        jwks_cache["keys"] = response.json()["keys"]
-    return jwks_cache["keys"]
-
-
-# ------------------------------------------------------------
-# ✅ Verify JWT
-# ------------------------------------------------------------
 def verify_token(token: str):
-    """Verify JWT token using AWS Cognito public keys."""
     try:
-        # Get key ID from header
         headers = jwt.get_unverified_header(token)
-        kid = headers["kid"]
+        claims = jwt.get_unverified_claims(token)
+        issuer = claims.get("iss", "")
 
-        # Get matching public key
-        keys = get_jwks()
-        key = next((k for k in keys if k["kid"] == kid), None)
+        if "amazonaws.com" in issuer:
+            jwks_url = f"https://cognito-idp.{COGNITO_REGION}.amazonaws.com/{COGNITO_USER_POOL_ID}/.well-known/jwks.json"
+            expected_aud = COGNITO_CLIENT_ID
+            provider = "AWS Cognito"
+        elif "login.microsoftonline.com" in issuer:
+            jwks_url = f"https://login.microsoftonline.com/{AZURE_TENANT_ID}/discovery/v2.0/keys"
+            expected_aud = AZURE_CLIENT_ID
+            provider = "Azure AD"
+        else:
+            raise HTTPException(status_code=401, detail="Unknown token issuer")
+
+        jwks = get_jwks(jwks_url)
+        key = next((k for k in jwks if k["kid"] == headers["kid"]), None)
         if not key:
-            raise HTTPException(status_code=401, detail="Public key not found in JWKS")
+            raise HTTPException(status_code=401, detail="Key not found in JWKS")
 
-        # Verify signature
         public_key = jwk.construct(key)
         message, encoded_sig = token.rsplit(".", 1)
-        decoded_sig = base64url_decode(encoded_sig.encode())
-        if not public_key.verify(message.encode(), decoded_sig):
-            raise HTTPException(status_code=401, detail="Invalid token signature")
+        if not public_key.verify(message.encode(), base64url_decode(encoded_sig.encode())):
+            raise HTTPException(status_code=401, detail="Invalid signature")
 
-        # Decode and verify claims
-        claims = jwt.get_unverified_claims(token)
+        if claims["exp"] < time.time():
+            raise HTTPException(status_code=401, detail="Token expired")
 
-        # Verify audience (App Client ID)
-        if claims.get("aud") != APP_CLIENT_ID:
-            raise HTTPException(status_code=401, detail="Token audience mismatch")
+        aud = claims.get("aud")
+        if isinstance(aud, list):
+            if expected_aud not in aud:
+                raise HTTPException(status_code=401, detail="Audience mismatch")
+        elif aud != expected_aud:
+            raise HTTPException(status_code=401, detail="Audience mismatch")
 
-        # Verify expiration
-        if claims.get("exp") < int(time.time()):
-            raise HTTPException(status_code=401, detail="Token has expired")
+        return {"provider": provider, "claims": claims}
 
-        return claims
-
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=401, detail=f"Invalid token: {str(e)}")
+        raise HTTPException(status_code=401, detail=f"Token validation error: {e}")
 
-
-# ------------------------------------------------------------
-# ✅ Dependency to extract and verify the token
-# ------------------------------------------------------------
 def get_current_user(request: Request):
-    """Extract and validate Bearer token from Authorization header."""
     auth_header = request.headers.get("Authorization")
     if not auth_header or not auth_header.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header")
-
+        raise HTTPException(status_code=401, detail="Missing Authorization")
     token = auth_header.split(" ")[1]
     return verify_token(token)
 
-
-# ------------------------------------------------------------
-# ✅ Routes
-# ------------------------------------------------------------
 @app.get("/")
-def health_check():
-    return {"message": "✅ FastAPI backend running successfully!"}
-
+def home():
+    return {"message": "Backend is running"}
 
 @app.get("/secure")
-def secure_route(user: dict = Depends(get_current_user)):
-    return {
-        "message": "🔒 Secure route accessed successfully!",
-        "user_email": user.get("email"),
-        "claims": user,
-    }
+def secure(user=Depends(get_current_user)):
+    return {"message": "Secure route success", "user": user}

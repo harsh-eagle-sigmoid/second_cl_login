@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@azure/msal-browser": "^4.26.0",
+    "@azure/msal-react": "^3.0.21",
     "amazon-cognito-identity-js": "^6.3.15",
     "axios": "^1.13.1",
     "next": "16.0.1",
@@ -20,7 +21,15 @@
     "react-oidc-context": "^3.3.0"
   },
   "devDependencies": {
+    "autoprefixer": "^10.4.21",
     "eslint": "^9",
-    "eslint-config-next": "16.0.1"
-  }
+    "eslint-config-next": "16.0.1",
+    "postcss": "^8.5.6",
+    "tailwindcss": "^4.1.16"
+  },
+  "description": "This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).",
+  "main": "cognitoConfig.js",
+  "keywords": [],
+  "author": "",
+  "license": "ISC"
 }

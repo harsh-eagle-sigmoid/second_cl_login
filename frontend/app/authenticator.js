@@ -1,31 +1,47 @@
 "use client";
 
 import { AuthProvider } from "react-oidc-context";
+import { PublicClientApplication } from "@azure/msal-browser";
+import { MsalProvider } from "@azure/msal-react";
 
-const cognitoDomain = process.env.NEXT_PUBLIC_COGNITO_DOMAIN;
-const clientId = process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID;
-const redirectUri = process.env.NEXT_PUBLIC_REDIRECT_URI;
-const logoutRedirectUri = process.env.NEXT_PUBLIC_LOGOUT_REDIRECT_URI;
-const scope = process.env.NEXT_PUBLIC_COGNITO_SCOPE;
-const region = process.env.NEXT_PUBLIC_COGNITO_REGION;
-const userPoolId = process.env.NEXT_PUBLIC_COGNITO_USER_POOL_ID;
+// ========== AWS Cognito ==========
+const cognitoAuthority = `https://cognito-idp.${process.env.NEXT_PUBLIC_COGNITO_REGION}.amazonaws.com/${process.env.NEXT_PUBLIC_COGNITO_USER_POOL_ID}`;
+const cognitoMetadataUrl = `${cognitoAuthority}/.well-known/openid-configuration`;
 
-// ✅ Construct the OIDC authority URL for Cognito user pool
-const oidcConfig = {
-  authority: `https://cognito-idp.${region}.amazonaws.com/${userPoolId}`,
-  client_id: clientId,
-  redirect_uri: redirectUri,
-  post_logout_redirect_uri: logoutRedirectUri,
-  response_type: "code", // Using OAuth 2.0 Authorization Code Flow
-  scope: scope || "openid email profile",
-  loadUserInfo: true,
-  automaticSilentRenew: true,
+const cognitoConfig = {
+  userManagerSettings: {
+    authority: cognitoAuthority,
+    metadataUrl: cognitoMetadataUrl,
+    client_id: process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID,
+    redirect_uri: process.env.NEXT_PUBLIC_REDIRECT_URI,
+    post_logout_redirect_uri: process.env.NEXT_PUBLIC_LOGOUT_REDIRECT_URI,
+    response_type: "code",
+    scope: process.env.NEXT_PUBLIC_COGNITO_SCOPE,
+    loadUserInfo: true,
+  },
 };
 
-export function CognitoAuthProvider({ children }) {
-  if (!clientId || !region || !userPoolId || !redirectUri) {
-    console.error("❌ Missing Cognito environment variables.");
+// ========== Azure AD ==========
+const msalConfig = {
+  auth: {
+    clientId: process.env.NEXT_PUBLIC_AZURE_CLIENT_ID,
+    authority: `https://login.microsoftonline.com/${process.env.NEXT_PUBLIC_AZURE_TENANT_ID}`,
+    redirectUri: process.env.NEXT_PUBLIC_AZURE_REDIRECT_URI,
+    postLogoutRedirectUri: process.env.NEXT_PUBLIC_AZURE_LOGOUT_REDIRECT_URI,
+  },
+};
+
+const pca = new PublicClientApplication(msalConfig);
+
+// ========== MultiAuthProvider ==========
+export function MultiAuthProvider({ provider, children }) {
+  if (provider === "aws") {
+    return <AuthProvider {...cognitoConfig}>{children}</AuthProvider>;
   }
 
-  return <AuthProvider {...oidcConfig}>{children}</AuthProvider>;
+  if (provider === "azure") {
+    return <MsalProvider instance={pca}>{children}</MsalProvider>;
+  }
+
+  return <>{children}</>;
 }

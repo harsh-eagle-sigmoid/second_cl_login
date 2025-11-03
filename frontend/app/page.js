@@ -1,96 +1,157 @@
 "use client";
 
-import { useAuth } from "react-oidc-context";
+import { useState } from "react";
+import { AuthProvider, useAuth } from "react-oidc-context";
+import { PublicClientApplication } from "@azure/msal-browser";
+import { MsalProvider, useMsal } from "@azure/msal-react";
 
-export default function Home() {
+// ======================= AWS Cognito Config ===========================
+const cognitoConfig = {
+  authority: `https://cognito-idp.${process.env.NEXT_PUBLIC_COGNITO_REGION}.amazonaws.com/${process.env.NEXT_PUBLIC_COGNITO_USER_POOL_ID}`,
+  client_id: process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID,
+  redirect_uri: process.env.NEXT_PUBLIC_REDIRECT_URI,
+  response_type: "code",
+  scope: process.env.NEXT_PUBLIC_COGNITO_SCOPE,
+};
+
+// ======================= Azure AD Config ===============================
+const msalConfig = {
+  auth: {
+    clientId: process.env.NEXT_PUBLIC_AZURE_CLIENT_ID,
+    authority: `https://login.microsoftonline.com/${process.env.NEXT_PUBLIC_AZURE_TENANT_ID}`,
+    redirectUri: process.env.NEXT_PUBLIC_AZURE_REDIRECT_URI,
+  },
+};
+
+// Create MSAL instance
+const pca = new PublicClientApplication(msalConfig);
+
+// ======================= AWS Login Component ===========================
+function AWSLogin() {
   const auth = useAuth();
 
-  // ✅ Call your FastAPI backend with the Cognito access token
-  const callBackend = async () => {
-    try {
-      const token = auth.user?.access_token;
-      if (!token) {
-        alert("No access token found — please login first.");
-        return;
-      }
-
-      const res = await fetch("http://localhost:8000/secure", {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`Backend error: ${text}`);
-      }
-
-      const data = await res.json();
-      console.log("✅ Backend response:", data);
-      alert(JSON.stringify(data, null, 2));
-    } catch (err) {
-      console.error("❌ Error calling backend:", err);
-      alert(`Error calling backend: ${err.message}`);
-    }
-  };
-
-  // ✅ Use .env variables (from Next.js) for logout
-  const signOutRedirect = () => {
-    const clientId = process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID;
-    const logoutUri = process.env.NEXT_PUBLIC_LOGOUT_REDIRECT_URI;
-    const cognitoDomain = process.env.NEXT_PUBLIC_COGNITO_DOMAIN;
-
-    if (!clientId || !logoutUri || !cognitoDomain) {
-      alert("Cognito logout configuration missing in .env");
-      return;
-    }
-
-    // Redirect to Cognito logout URL
-    window.location.href = `${cognitoDomain}/logout?client_id=${clientId}&logout_uri=${encodeURIComponent(
-      logoutUri
-    )}`;
-  };
-
-  // ✅ Render logic
+  if (!auth) return <div>Loading AWS Cognito...</div>;
   if (auth.isLoading) return <div>Loading...</div>;
+
   if (auth.error)
-    return <div style={{ color: "red" }}>Error: {auth.error.message}</div>;
+    return (
+      <div className="text-red-500">
+        Error: {auth.error.message || "Login failed"}
+      </div>
+    );
 
   if (auth.isAuthenticated) {
     return (
-      <div style={{ padding: "20px", fontFamily: "sans-serif" }}>
-        <h2>Welcome, {auth.user?.profile?.email || "User"}</h2>
-        <p>
-          You are successfully authenticated with AWS Cognito 🎉
-        </p>
-        <button onClick={callBackend}>🔒 Call Secure Backend API</button>
+      <div className="flex flex-col items-center justify-center gap-4">
+        <h2 className="text-2xl font-semibold">
+          Welcome, {auth.user?.profile?.email || "User"} 🎉
+        </h2>
         <button
-          onClick={() => signOutRedirect()}
-          style={{ marginLeft: "10px" }}
+          onClick={() => auth.signoutRedirect()}
+          className="bg-red-500 text-white px-6 py-2 rounded-lg hover:bg-red-600 transition"
         >
-          🚪 Sign Out
+          Logout
         </button>
-
-        <pre
-          style={{
-            background: "#f5f5f5",
-            padding: "10px",
-            borderRadius: "8px",
-            marginTop: "20px",
-            fontSize: "12px",
-            overflowX: "auto",
-          }}
-        >
-          {JSON.stringify(auth.user, null, 2)}
-        </pre>
       </div>
     );
   }
 
   return (
-    <div style={{ padding: "20px", fontFamily: "sans-serif" }}>
-      <h2>Login with AWS Cognito</h2>
-      <button onClick={() => auth.signinRedirect()}>🔑 Sign In</button>
+    <button
+      onClick={() => auth.signinRedirect()}
+      className="bg-blue-600 text-white px-8 py-3 rounded-xl text-lg font-medium hover:bg-blue-700 transition"
+    >
+      Login with AWS Cognito
+    </button>
+  );
+}
+
+// ======================= Azure AD Login Component ======================
+function AzureLogin() {
+  const { instance, accounts } = useMsal();
+  const activeAccount = accounts[0];
+
+  const handleLogin = async () => {
+    try {
+      await instance.loginPopup({
+        scopes: ["openid", "email", "profile", "offline_access"],
+      });
+    } catch (err) {
+      console.error("Azure login error:", err);
+    }
+  };
+
+  const handleLogout = async () => {
+    await instance.logoutPopup();
+  };
+
+  if (activeAccount) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-4">
+        <h2 className="text-2xl font-semibold">
+          Welcome, {activeAccount.username} 🎉
+        </h2>
+        <button
+          onClick={handleLogout}
+          className="bg-red-500 text-white px-6 py-2 rounded-lg hover:bg-red-600 transition"
+        >
+          Logout
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      onClick={handleLogin}
+      className="bg-indigo-600 text-white px-8 py-3 rounded-xl text-lg font-medium hover:bg-indigo-700 transition"
+    >
+      Login with Azure AD
+    </button>
+  );
+}
+
+// ======================= Main Page =====================================
+export default function HomePage() {
+  const [provider, setProvider] = useState(null);
+
+  return (
+    <div className="min-h-screen flex flex-col items-center justify-center bg-gray-100 text-gray-800">
+      <div className="bg-white shadow-lg rounded-2xl p-10 w-[400px] flex flex-col items-center gap-6">
+        <h1 className="text-3xl font-bold text-center">Login Portal</h1>
+        <p className="text-center text-gray-500">
+          Choose a provider to sign in securely
+        </p>
+
+        {!provider && (
+          <div className="flex flex-col w-full gap-4">
+            <button
+              onClick={() => setProvider("aws")}
+              className="bg-yellow-500 text-white px-6 py-3 rounded-xl font-semibold hover:bg-yellow-600 transition"
+            >
+              Continue with AWS Cognito
+            </button>
+            <button
+              onClick={() => setProvider("azure")}
+              className="bg-blue-700 text-white px-6 py-3 rounded-xl font-semibold hover:bg-blue-800 transition"
+            >
+              Continue with Azure AD
+            </button>
+          </div>
+        )}
+
+        {provider === "aws" && (
+          <AuthProvider {...cognitoConfig}>
+            <AWSLogin />
+          </AuthProvider>
+        )}
+
+        {provider === "azure" && (
+          <MsalProvider instance={pca}>
+            <AzureLogin />
+          </MsalProvider>
+        )}
+      </div>
     </div>
   );
 }
