@@ -11,7 +11,7 @@ export default function Home() {
   const { instance, accounts, inProgress } = useMsal();
   const [loginMessage, setLoginMessage] = useState("");
 
-  // ✅ Automatically trigger AWS login redirect when provider is AWS
+  // --- Automatically trigger AWS login ---
   useEffect(() => {
     if (provider === "aws" && awsAuth && !awsAuth.isAuthenticated) {
       awsAuth
@@ -21,14 +21,14 @@ export default function Home() {
     }
   }, [provider, awsAuth]);
 
-  // ✅ Show message when AWS login completes
+  // --- Show message after AWS login ---
   useEffect(() => {
     if (awsAuth?.isAuthenticated && provider === "aws") {
       setLoginMessage("User logged in successfully with AWS Cognito");
     }
   }, [awsAuth?.isAuthenticated, provider]);
 
-  // ✅ Manual Azure login popup
+  // --- Azure login popup ---
   const handleAzureLogin = async () => {
     try {
       setProvider("azure");
@@ -45,7 +45,7 @@ export default function Home() {
 
       await instance.loginPopup({
         scopes: ["openid", "email", "profile", "offline_access"],
-        prompt: "select_account", // force account picker
+        prompt: "select_account",
       });
 
       console.log("✅ Azure login successful");
@@ -55,13 +55,12 @@ export default function Home() {
     }
   };
 
-  // ✅ Trigger AWS login via button
+  // --- AWS login handler ---
   const handleAWSLogin = () => {
     setProvider("aws");
-    // redirect happens automatically via useEffect
   };
 
-  // ✅ Unified logout handler
+  // --- Unified logout ---
   const handleLogout = async () => {
     try {
       if (provider === "aws" && awsAuth) {
@@ -76,49 +75,133 @@ export default function Home() {
     }
   };
 
-  // ✅ AWS Authenticated View
+  // --- AWS Logged-in View ---
   if (provider === "aws" && awsAuth?.isAuthenticated) {
     return (
-      <div style={{ padding: 40 }}>
-        <h2>Welcome, {awsAuth.user?.profile?.email}</h2>
-        <p style={{ color: "green" }}>{loginMessage}</p>
-        <button
-          onClick={() =>
-            fetch("http://localhost:8000/secure", {
-              headers: { Authorization: `Bearer ${awsAuth.user.access_token}` },
-            })
-              .then((r) => r.json())
-              .then((d) => alert(JSON.stringify(d, null, 2)))
-          }
-        >
-          Call FastAPI
-        </button>
-        <button onClick={handleLogout} style={{ marginLeft: 10 }}>
-          Logout AWS
-        </button>
+      <div style={styles.container}>
+        <div style={styles.card}>
+          <h2>Welcome, {awsAuth.user?.profile?.email}</h2>
+          <p style={styles.success}>{loginMessage}</p>
+
+          <button
+            style={styles.primaryButton}
+            onClick={() =>
+              fetch("http://localhost:8000/secure", {
+                headers: { Authorization: `Bearer ${awsAuth.user.access_token}` },
+              })
+                .then((r) => r.json())
+                .then((d) => alert(JSON.stringify(d, null, 2)))
+            }
+          >
+            Call FastAPI
+          </button>
+
+          <button style={styles.logoutButton} onClick={handleLogout}>
+            Logout AWS
+          </button>
+        </div>
       </div>
     );
   }
 
-  // ✅ Azure Authenticated View
+  // --- Azure Logged-in View ---
   if (provider === "azure" && accounts.length > 0) {
     return (
-      <div style={{ padding: 40 }}>
-        <h2>Welcome, {accounts[0].username}</h2>
-        <p style={{ color: "green" }}>{loginMessage}</p>
-        <button onClick={handleLogout}>Logout Azure</button>
+      <div style={styles.container}>
+        <div style={styles.card}>
+          <h2>Welcome, {accounts[0].username}</h2>
+          <p style={styles.success}>{loginMessage}</p>
+
+          <button style={styles.logoutButton} onClick={handleLogout}>
+            Logout Azure
+          </button>
+        </div>
       </div>
     );
   }
 
-  // ✅ Default Login Screen
+  // --- Default (Before Login) ---
   return (
-    <div style={{ padding: 50 }}>
-      <h2>Select Login Provider</h2>
-      <button onClick={handleAWSLogin}>Login with AWS Cognito</button>
-      <button onClick={handleAzureLogin} style={{ marginLeft: 10 }}>
-        Login with Azure AD
-      </button>
+    <div style={styles.container}>
+      <div style={styles.card}>
+        <h2>Login Portal</h2>
+        <p style={{ color: "#555" }}>Select your login provider</p>
+
+        <button style={styles.awsButton} onClick={handleAWSLogin}>
+          Login with AWS Cognito
+        </button>
+
+        <button style={styles.azureButton} onClick={handleAzureLogin}>
+          Login with Azure AD
+        </button>
+      </div>
     </div>
   );
 }
+
+// --- Simple inline styles (no Tailwind needed) ---
+const styles = {
+  container: {
+    height: "100vh",
+    background: "linear-gradient(to bottom right, #f8f9fa, #e9ecef)",
+    display: "flex",
+    justifyContent: "center",
+    alignItems: "center",
+    fontFamily: "'Segoe UI', sans-serif",
+  },
+  card: {
+    background: "#fff",
+    borderRadius: "12px",
+    padding: "40px",
+    boxShadow: "0 4px 20px rgba(0,0,0,0.1)",
+    textAlign: "center",
+    width: "100%",
+    maxWidth: "380px",
+  },
+  primaryButton: {
+    marginTop: "10px",
+    backgroundColor: "#007bff",
+    color: "#fff",
+    padding: "10px 15px",
+    border: "none",
+    borderRadius: "6px",
+    cursor: "pointer",
+    fontWeight: "bold",
+  },
+  awsButton: {
+    backgroundColor: "#f7941e",
+    color: "#fff",
+    padding: "10px 15px",
+    border: "none",
+    borderRadius: "6px",
+    cursor: "pointer",
+    width: "100%",
+    marginTop: "10px",
+    fontWeight: "bold",
+  },
+  azureButton: {
+    backgroundColor: "#0078d4",
+    color: "#fff",
+    padding: "10px 15px",
+    border: "none",
+    borderRadius: "6px",
+    cursor: "pointer",
+    width: "100%",
+    marginTop: "10px",
+    fontWeight: "bold",
+  },
+  logoutButton: {
+    marginTop: "10px",
+    backgroundColor: "#d9534f",
+    color: "#fff",
+    padding: "10px 15px",
+    border: "none",
+    borderRadius: "6px",
+    cursor: "pointer",
+    fontWeight: "bold",
+  },
+  success: {
+    color: "green",
+    marginBottom: "10px",
+  },
+};
