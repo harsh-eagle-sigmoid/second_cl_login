@@ -1,26 +1,117 @@
 "use client";
 
-import React, { createContext, useContext, useState } from "react";
-import { MultiAuthProvider } from "./authenticator";
+import React, { createContext, useContext, useState, useEffect } from "react";
+import "./globals.css";
+import { AuthProvider } from "react-oidc-context";
+import { MsalProvider } from "@azure/msal-react";
+import { PublicClientApplication } from "@azure/msal-browser";
 
-// Create a context to track which auth provider is active (AWS or Azure)
-export const AuthContext = createContext(null);
 
-// Hook to easily access auth provider context
-export function useAuthProvider() {
-  return useContext(AuthContext);
+
+const AuthContext = createContext(null);
+export const useAuthProvider = () => useContext(AuthContext);
+
+export function AuthProviderContextProvider({ children }) {
+  // Initialize provider from localStorage so redirects preserve it
+  const [provider, setProviderState] = useState(() => {
+    try {
+      return typeof window !== "undefined" ? localStorage.getItem("auth_provider") : null;
+    } catch {
+      return null;
+    }
+  });
+
+  // wrapper to persist to localStorage
+  const setProvider = (p) => {
+    try {
+      if (p) localStorage.setItem("auth_provider", p);
+      else localStorage.removeItem("auth_provider");
+    } catch (e) {
+      // ignore
+    }
+    setProviderState(p);
+  };
+
+  // Keep provider in sync if localStorage changed in another tab
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key === "auth_provider") setProviderState(e.newValue);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  return (
+    <AuthContext.Provider value={{ provider, setProvider }}>
+      {children}
+    </AuthContext.Provider>
+  );
 }
 
-// ✅ Root Layout — wraps the entire frontend app
-export default function RootLayout({ children }) {
-  const [provider, setProvider] = useState(null);
+// ---------- AWS OIDC config (react-oidc-context) ----------
+const AWS_OIDC = {
+  authority: `https://cognito-idp.${process.env.NEXT_PUBLIC_COGNITO_REGION}.amazonaws.com/${process.env.NEXT_PUBLIC_COGNITO_USER_POOL_ID}`,
+  client_id: process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID,
+  redirect_uri:
+    typeof window !== "undefined"
+      ? process.env.NEXT_PUBLIC_REDIRECT_URI ?? window.location.origin
+      : "",
+  post_logout_redirect_uri:
+    typeof window !== "undefined"
+      ? process.env.NEXT_PUBLIC_LOGOUT_REDIRECT_URI ?? window.location.origin
+      : "",
+  response_type: "code",
+  scope: process.env.NEXT_PUBLIC_COGNITO_SCOPE ?? "openid email profile",
+  loadUserInfo: true,
+};
 
+// ---------- Azure MSAL config ----------
+const msalConfig = {
+  auth: {
+    clientId: process.env.NEXT_PUBLIC_AZURE_CLIENT_ID || "",
+    authority: process.env.NEXT_PUBLIC_AZURE_TENANT_ID
+      ? `https://login.microsoftonline.com/${process.env.NEXT_PUBLIC_AZURE_TENANT_ID}`
+      : "https://login.microsoftonline.com/common",
+    redirectUri:
+      typeof window !== "undefined"
+        ? process.env.NEXT_PUBLIC_AZURE_REDIRECT_URI ?? `${window.location.origin}/azure-redirect`
+        : "",
+    postLogoutRedirectUri:
+      typeof window !== "undefined"
+        ? process.env.NEXT_PUBLIC_AZURE_LOGOUT_REDIRECT_URI ?? window.location.origin
+        : "",
+  },
+  cache: {
+    cacheLocation: "localStorage",
+    storeAuthStateInCookie: false,
+  },
+};
+
+// Only construct MSAL in browser
+let msalInstance = null;
+if (typeof window !== "undefined") {
+  try {
+    msalInstance = new PublicClientApplication(msalConfig);
+    // Note: no need to await initialize here; msal methods handle it.
+    console.log("MSAL instance created");
+  } catch (e) {
+    console.error("msal init error:", e);
+  }
+}
+
+export default function RootLayout({ children }) {
   return (
     <html lang="en">
       <body>
-        <AuthContext.Provider value={{ provider, setProvider }}>
-          <MultiAuthProvider provider={provider}>{children}</MultiAuthProvider>
-        </AuthContext.Provider>
+        <AuthProviderContextProvider>
+          {msalInstance ? (
+            <MsalProvider instance={msalInstance}>
+              <AuthProvider {...AWS_OIDC}>{children}</AuthProvider>
+            </MsalProvider>
+          ) : (
+            <AuthProvider {...AWS_OIDC}>{children}</AuthProvider>
+          )}
+        </AuthProviderContextProvider>
       </body>
     </html>
   );

@@ -5,29 +5,24 @@ import { PublicClientApplication } from "@azure/msal-browser";
 import { MsalProvider } from "@azure/msal-react";
 import React, { useEffect, useState } from "react";
 
-// ===== AWS Cognito Configuration =====
+// ===== AWS Cognito Config =====
 const COGNITO_REGION = process.env.NEXT_PUBLIC_COGNITO_REGION;
 const COGNITO_USER_POOL_ID = process.env.NEXT_PUBLIC_COGNITO_USER_POOL_ID;
 const COGNITO_CLIENT_ID = process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID;
 const COGNITO_REDIRECT_URI = process.env.NEXT_PUBLIC_REDIRECT_URI;
 const COGNITO_LOGOUT_URI = process.env.NEXT_PUBLIC_LOGOUT_REDIRECT_URI;
-const COGNITO_SCOPE = process.env.NEXT_PUBLIC_COGNITO_SCOPE || "openid email profile";
-
-// Cognito uses the OIDC discovery URL (not hosted UI)
-const cognitoAuthority = `https://cognito-idp.${COGNITO_REGION}.amazonaws.com/${COGNITO_USER_POOL_ID}`;
 
 const awsConfig = {
-  authority: cognitoAuthority,
+  authority: `https://cognito-idp.${COGNITO_REGION}.amazonaws.com/${COGNITO_USER_POOL_ID}`,
   client_id: COGNITO_CLIENT_ID,
   redirect_uri: COGNITO_REDIRECT_URI,
   post_logout_redirect_uri: COGNITO_LOGOUT_URI,
   response_type: "code",
-  scope: COGNITO_SCOPE,
+  scope: "openid email profile",
   loadUserInfo: true,
-  extraQueryParams: { prompt: "login" },
 };
 
-// ===== Azure AD Configuration =====
+// ===== Azure AD Config =====
 const msalConfig = {
   auth: {
     clientId: process.env.NEXT_PUBLIC_AZURE_CLIENT_ID,
@@ -35,34 +30,22 @@ const msalConfig = {
     redirectUri: process.env.NEXT_PUBLIC_AZURE_REDIRECT_URI,
     postLogoutRedirectUri: process.env.NEXT_PUBLIC_AZURE_LOGOUT_REDIRECT_URI,
   },
-  cache: {
-    cacheLocation: "localStorage",
-    storeAuthStateInCookie: false,
-  },
+  cache: { cacheLocation: "localStorage" },
 };
 
-// ✅ Initialize Azure MSAL only in browser
 let pca = null;
-
 if (typeof window !== "undefined") {
   pca = new PublicClientApplication(msalConfig);
-
-  // Proper initialization (resolves the “uninitialized” error)
-  pca.initialize()
-    .then(() => console.log("✅ MSAL initialized successfully"))
-    .catch((err) => console.error("MSAL init error:", err));
+  pca.initialize().then(() => console.log("✅ MSAL initialized successfully"));
 }
 
-// ===== MultiAuthProvider Wrapper =====
+// ===== MultiAuth Wrapper =====
 export function MultiAuthProvider({ provider, children }) {
-  const [isMsalReady, setMsalReady] = useState(false);
+  const [ready, setReady] = useState(false);
 
-  // Ensure MSAL initialized before use
   useEffect(() => {
     if (pca) {
-      pca.initialize()
-        .then(() => setMsalReady(true))
-        .catch((err) => console.error("MSAL initialization failed:", err));
+      pca.initialize().then(() => setReady(true));
     }
   }, []);
 
@@ -71,7 +54,7 @@ export function MultiAuthProvider({ provider, children }) {
   }
 
   if (provider === "azure") {
-    if (!pca || !isMsalReady) return <p>Loading Azure authentication...</p>;
+    if (!pca || !ready) return <p>Loading Azure Authentication...</p>;
     return <MsalProvider instance={pca}>{children}</MsalProvider>;
   }
 

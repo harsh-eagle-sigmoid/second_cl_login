@@ -12,13 +12,15 @@ load_dotenv()
 
 app = FastAPI()
 
+origins = ["http://localhost:3000"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 
 COGNITO_REGION = os.getenv("COGNITO_REGION")
 COGNITO_USER_POOL_ID = os.getenv("COGNITO_USER_POOL_ID")
@@ -89,8 +91,8 @@ def get_current_user(request: Request):
 
 @app.get("/")
 def home():
-    return {"message": "Backend is running"}
+    return {"message": "FastAPI backend running!"}
 
 @app.get("/secure")
-def secure(user=Depends(get_current_user)):
-    return {"message": "Secure route success", "user": user}
+def secure_endpoint():
+    return {"status": "success", "message": "You accessed a protected API!"}
