@@ -1,18 +1,15 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect } from "react";
-import "./globals.css";
+import "./globals.css"; // Tailwind styles
 import { AuthProvider } from "react-oidc-context";
 import { MsalProvider } from "@azure/msal-react";
 import { PublicClientApplication } from "@azure/msal-browser";
-
-
 
 const AuthContext = createContext(null);
 export const useAuthProvider = () => useContext(AuthContext);
 
 export function AuthProviderContextProvider({ children }) {
-  // Initialize provider from localStorage so redirects preserve it
   const [provider, setProviderState] = useState(() => {
     try {
       return typeof window !== "undefined" ? localStorage.getItem("auth_provider") : null;
@@ -21,18 +18,14 @@ export function AuthProviderContextProvider({ children }) {
     }
   });
 
-  // wrapper to persist to localStorage
   const setProvider = (p) => {
     try {
       if (p) localStorage.setItem("auth_provider", p);
       else localStorage.removeItem("auth_provider");
-    } catch (e) {
-      // ignore
-    }
+    } catch (e) {}
     setProviderState(p);
   };
 
-  // Keep provider in sync if localStorage changed in another tab
   useEffect(() => {
     const onStorage = (e) => {
       if (e.key === "auth_provider") setProviderState(e.newValue);
@@ -48,7 +41,7 @@ export function AuthProviderContextProvider({ children }) {
   );
 }
 
-// ---------- AWS OIDC config (react-oidc-context) ----------
+// ---------- AWS OIDC config ----------
 const AWS_OIDC = {
   authority: `https://cognito-idp.${process.env.NEXT_PUBLIC_COGNITO_REGION}.amazonaws.com/${process.env.NEXT_PUBLIC_COGNITO_USER_POOL_ID}`,
   client_id: process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID,
@@ -92,17 +85,25 @@ let msalInstance = null;
 if (typeof window !== "undefined") {
   try {
     msalInstance = new PublicClientApplication(msalConfig);
-    // Note: no need to await initialize here; msal methods handle it.
-    console.log("MSAL instance created");
+    console.log("✅ MSAL instance created");
   } catch (e) {
-    console.error("msal init error:", e);
+    console.error("❌ msal init error:", e);
   }
 }
 
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
-      <body>
+      <head>
+        {/* ✅ Tailwind & Font Awesome Integration */}
+        <script
+          src="https://kit.fontawesome.com/a076d05399.js"
+          crossOrigin="anonymous"
+          async
+        ></script>
+        <title>Cloud Portal</title>
+      </head>
+      <body className="bg-gray-950 text-white antialiased min-h-screen">
         <AuthProviderContextProvider>
           {msalInstance ? (
             <MsalProvider instance={msalInstance}>

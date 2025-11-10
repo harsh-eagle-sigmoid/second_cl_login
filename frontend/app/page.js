@@ -3,121 +3,140 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "react-oidc-context";
 import { useMsal } from "@azure/msal-react";
-import { useAuthProvider } from "./layout"; // layout exports this
+import { useAuthProvider } from "./layout";
+import "./globals.css";
 
 export default function Home() {
   const { provider, setProvider } = useAuthProvider();
   const awsAuth = useAuth();
   const { instance } = useMsal();
-
   const [user, setUser] = useState(null);
+  const [particles, setParticles] = useState([]);
 
-  // --- helper: read provider from storage on mount (in case app reloaded without provider state) ---
+  // 🧠 Helper: Normalize AWS / Azure user profile safely
+  const normalizeUser = (profile, source) => {
+    if (!profile) return null;
+
+    // Detect UUID-style Cognito sub IDs
+    const isUUID = (str) =>
+      typeof str === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
+
+    const rawName =
+      profile.name ||
+      profile.preferred_username ||
+      profile.given_name ||
+      profile.email ||
+      "";
+
+    const rawEmail = profile.email || "";
+
+    // 🧹 Clean up the display name
+    let name = rawName;
+    if (!name || isUUID(name) || name === profile.sub || name.includes("@")) {
+      name = rawEmail ? rawEmail.split("@")[0] : "User";
+    }
+
+    // 🧹 Clean email
+    let email = "";
+    if (rawEmail && rawEmail.includes("@")) {
+      email = rawEmail;
+    }
+
+    return { name, email, source };
+  };
+
+  // 🎆 Generate random background particles
+  useEffect(() => {
+    const random = (min, max) => Math.random() * (max - min) + min;
+    const generated = Array.from({ length: 150 }).map(() => ({
+      top: `${Math.random() * 100}%`,
+      left: `${Math.random() * 100}%`,
+      animationDuration: `${random(6, 14)}s`,
+      animationDelay: `${random(0, 6)}s`,
+      x: `${random(-200, 200)}px`,
+      y: `${random(-200, 200)}px`,
+    }));
+    setParticles(generated);
+  }, []);
+
+  // === Restore provider from storage ===
   useEffect(() => {
     if (!provider && typeof window !== "undefined") {
       const p = localStorage.getItem("auth_provider");
       if (p) setProvider(p);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ===== AWS STATE SYNC =====
+  // === AWS STATE SYNC ===
   useEffect(() => {
     if (provider === "aws") {
       if (awsAuth.isAuthenticated && awsAuth.user?.profile) {
-        const p = awsAuth.user.profile;
-        setUser({
-          name: p.name || p.preferred_username || p.email || "Unknown",
-          email: p.email || p.preferred_username || "",
-          source: "AWS",
-        });
+        const normalized = normalizeUser(awsAuth.user.profile, "AWS");
+        setUser(normalized);
       } else if (!awsAuth.isLoading) {
         setUser(null);
       }
     }
   }, [provider, awsAuth.isAuthenticated, awsAuth.user, awsAuth.isLoading]);
 
-  // ===== CLEAR STATE after logout redirect =====
-  // ✅ After redirect back from logout, clear cached state
-useEffect(() => {
-  const params = new URLSearchParams(window.location.search);
-  if (params.get("logout") === "success") {
-    // delay cleanup slightly to allow redirect logic
-    setTimeout(() => {
-      localStorage.removeItem("auth_provider");
-      localStorage.removeItem("azure_user");
-      sessionStorage.clear();
-      window.history.replaceState({}, document.title, "/");
-      setUser(null);
-    }, 300);
-  }
-}, []);
+  // === Azure Sync ===
+  useEffect(() => {
+    if (provider !== "azure" || !instance) return;
 
+    const syncAzure = async () => {
+      try {
+        const response = await instance.handleRedirectPromise();
 
-  // ===== AZURE STATE SYNC =====
-  // ===== AZURE STATE SYNC (handle redirect promise and account) =====
-// ===== AZURE STATE SYNC (handle redirect promise and account) =====
-useEffect(() => {
-  if (provider !== "azure" || !instance) return;
+        if (response && response.account) {
+          instance.setActiveAccount(response.account);
+          localStorage.setItem("azure_user", JSON.stringify(response.account));
+          setUser(normalizeUser(response.account, "Azure"));
+          return;
+        }
 
-  const syncAzure = async () => {
+        const active =
+          instance.getActiveAccount() || instance.getAllAccounts()[0];
+        if (active) {
+          localStorage.setItem("azure_user", JSON.stringify(active));
+          setUser(normalizeUser(active, "Azure"));
+          return;
+        }
+
+        const saved = localStorage.getItem("azure_user");
+        if (saved) {
+          const u = JSON.parse(saved);
+          setUser(normalizeUser(u, "Azure"));
+        }
+      } catch (err) {
+        console.warn("Azure redirect handling error:", err);
+        const saved = localStorage.getItem("azure_user");
+        if (saved) {
+          const u = JSON.parse(saved);
+          setUser(normalizeUser(u, "Azure"));
+        }
+      }
+    };
+
+    syncAzure();
+  }, [provider, instance]);
+
+  // === Logout handler ===
+  const handleLogout = async () => {
     try {
-      // Try to finish redirect login if it just happened
-      const response = await instance.handleRedirectPromise();
-
-      if (response && response.account) {
-        instance.setActiveAccount(response.account);
-        localStorage.setItem("azure_user", JSON.stringify(response.account)); // store
-        setUser({
-          name: response.account.name || response.account.username || "Unknown",
-          email: response.account.username || response.account.localAccountId || "",
-          source: "Azure",
-        });
-        return;
-      }
-
-      // If redirect flow is not active, check cache/localStorage
-      const active = instance.getActiveAccount() || instance.getAllAccounts()[0];
-      if (active) {
-        localStorage.setItem("azure_user", JSON.stringify(active)); // store for next reload
-        setUser({
-          name: active.name || active.username || "Unknown",
-          email: active.username || active.localAccountId || "",
-          source: "Azure",
-        });
-        return;
-      }
-
-      // If nothing in MSAL, check manual localStorage (fallback)
-      const saved = localStorage.getItem("azure_user");
-      if (saved) {
-        const u = JSON.parse(saved);
-        setUser({
-          name: u.name || u.username || "Unknown",
-          email: u.username || u.localAccountId || "",
-          source: "Azure",
-        });
-      }
-    } catch (err) {
-      console.warn("Azure redirect handling error:", err);
-      const saved = localStorage.getItem("azure_user");
-      if (saved) {
-        const u = JSON.parse(saved);
-        setUser({
-          name: u.name || u.username || "Unknown",
-          email: u.username || u.localAccountId || "",
-          source: "Azure",
-        });
-      }
+      const cognitoDomain = process.env.NEXT_PUBLIC_COGNITO_DOMAIN;
+      const clientId = process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID;
+      const logoutRedirectUri = encodeURIComponent(
+        process.env.NEXT_PUBLIC_LOGOUT_REDIRECT_URI + "?logout=success"
+      );
+      const logoutUrl = `${cognitoDomain}/logout?client_id=${clientId}&logout_uri=${logoutRedirectUri}`;
+      window.location.href = logoutUrl;
+    } catch (error) {
+      console.error("Logout error:", error);
     }
   };
 
-  syncAzure();
-}, [provider, instance]);
-
-
-
-  // ===== LOGIN HANDLERS =====
+  // === AWS login handler ===
   const handleAWSLogin = async () => {
     try {
       setProvider("aws");
@@ -128,11 +147,11 @@ useEffect(() => {
     }
   };
 
+  // === Azure login handler ===
   const handleAzureLogin = async () => {
     try {
       setProvider("azure");
       localStorage.setItem("auth_provider", "azure");
-
       await instance.loginRedirect({
         scopes: ["openid", "profile", "email", "offline_access"],
         prompt: "select_account",
@@ -142,61 +161,97 @@ useEffect(() => {
     }
   };
 
-  // ===== LOGOUT =====
-  const handleLogout = async () => {
-  try {
-    const cognitoDomain = process.env.NEXT_PUBLIC_COGNITO_DOMAIN; // keep full https://
-    const clientId = process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID;
-    const logoutRedirectUri = encodeURIComponent(
-      process.env.NEXT_PUBLIC_LOGOUT_REDIRECT_URI + "?logout=success"
-    );
+  // === Handle logout redirect cleanup ===
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("logout") === "success") {
+      setTimeout(() => {
+        localStorage.removeItem("auth_provider");
+        localStorage.removeItem("azure_user");
+        sessionStorage.clear();
+        window.history.replaceState({}, document.title, "/");
+        setUser(null);
+      }, 300);
+    }
+  }, []);
 
-    const logoutUrl = `${cognitoDomain}/logout?client_id=${clientId}&logout_uri=${logoutRedirectUri}`;
-
-    // redirect user to AWS Cognito logout page
-    window.location.href = logoutUrl;
-  } catch (error) {
-    console.error("Logout error:", error);
-  }
-};
-
-
-  // ===== UI =====
+  // === UI ===
   return (
-    <div className="flex flex-col items-center justify-center min-h-screen bg-gray-900 text-white">
-      <div className="bg-black/60 p-8 rounded-xl shadow-lg text-center w-96">
-        {!user ? (
-          <>
-            <h1 className="text-2xl mb-6 font-semibold">Login Portal</h1>
-            <button
-              onClick={handleAWSLogin}
-              className="bg-yellow-500 hover:bg-yellow-600 px-6 py-3 m-2 rounded-lg font-medium"
-            >
-              Login with AWS
-            </button>
-            <button
-              onClick={handleAzureLogin}
-              className="bg-blue-600 hover:bg-blue-700 px-6 py-3 m-2 rounded-lg font-medium"
-            >
-              Login with Azure
-            </button>
-          </>
-        ) : (
-          <>
-            <h2 className="text-2xl font-semibold text-green-400 mb-2">
-              ✅ {user.source} Login Successful
-            </h2>
-            <p className="text-lg font-medium">{user.name}</p>
-            <p className="text-gray-300 text-sm">{user.email}</p>
-            <button
-              onClick={handleLogout}
-              className="bg-red-500 hover:bg-red-600 px-6 py-3 mt-5 rounded-lg font-medium"
-            >
-              Logout
-            </button>
-          </>
-        )}
+    <div className="container">
+      {/* 🎇 Background Particles */}
+      <div className="particles">
+        {particles.map((p, i) => (
+          <span
+            key={i}
+            style={{
+              top: p.top,
+              left: p.left,
+              animationDuration: p.animationDuration,
+              animationDelay: p.animationDelay,
+              "--x": p.x,
+              "--y": p.y,
+            }}
+          ></span>
+        ))}
       </div>
+
+      {/* 🌟 Navbar */}
+      <nav className="navbar">
+        <div className="logo">
+          ☁️ <h1>CloudPortal</h1>
+        </div>
+        <div className="nav-links">
+          <a href="#">Home</a>
+          <a href="#">Features</a>
+          <a href="#">Security</a>
+          <a href="#">Contact</a>
+        </div>
+      </nav>
+
+      {/* ✨ Main Section */}
+      <main className="main">
+        <div className="card">
+          {!user ? (
+            <>
+              <h2 className="title">Secure Cloud Access</h2>
+              <p className="subtitle">
+                Choose your trusted cloud provider to access enterprise-grade
+                security.
+              </p>
+
+              <button className="btn aws" onClick={handleAWSLogin}>
+                Login with AWS
+              </button>
+
+              <button className="btn azure" onClick={handleAzureLogin}>
+                Login with Azure
+              </button>
+            </>
+          ) : (
+            <>
+              <h2 className="title success">
+                ✅ {user.source} Login Successful
+              </h2>
+              {user.name && <p className="username">{user.name}</p>}
+              {/* ✅ Show email only if it’s not redundant */}
+              {user.email &&
+                user.email !== `${user.name}@gmail.com` &&
+                user.email !== user.name && (
+                  <p className="email">{user.email}</p>
+                )}
+              <button className="btn logout" onClick={handleLogout}>
+                Logout
+              </button>
+            </>
+          )}
+        </div>
+      </main>
+
+      {/* 🌙 Footer */}
+      <footer className="footer">
+        © {new Date().getFullYear()} CloudPortal · Enterprise Cloud
+        Authentication Platform
+      </footer>
     </div>
   );
 }
