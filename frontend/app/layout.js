@@ -1,11 +1,12 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect } from "react";
-import "./globals.css"; // Tailwind styles
+import "./globals.css";
 import { AuthProvider } from "react-oidc-context";
 import { MsalProvider } from "@azure/msal-react";
 import { PublicClientApplication } from "@azure/msal-browser";
 
+// ---------------- Auth Provider Context ----------------
 const AuthContext = createContext(null);
 export const useAuthProvider = () => useContext(AuthContext);
 
@@ -22,7 +23,7 @@ export function AuthProviderContextProvider({ children }) {
     try {
       if (p) localStorage.setItem("auth_provider", p);
       else localStorage.removeItem("auth_provider");
-    } catch (e) {}
+    } catch {}
     setProviderState(p);
   };
 
@@ -41,7 +42,7 @@ export function AuthProviderContextProvider({ children }) {
   );
 }
 
-// ---------- AWS OIDC config ----------
+// ---------------- AWS OIDC Config ----------------
 const AWS_OIDC = {
   authority: `https://cognito-idp.${process.env.NEXT_PUBLIC_COGNITO_REGION}.amazonaws.com/${process.env.NEXT_PUBLIC_COGNITO_USER_POOL_ID}`,
   client_id: process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID,
@@ -58,21 +59,13 @@ const AWS_OIDC = {
   loadUserInfo: true,
 };
 
-// ---------- Azure MSAL config ----------
+// ---------------- Azure MSAL Config ----------------
 const msalConfig = {
   auth: {
-    clientId: process.env.NEXT_PUBLIC_AZURE_CLIENT_ID || "",
-    authority: process.env.NEXT_PUBLIC_AZURE_TENANT_ID
-      ? `https://login.microsoftonline.com/${process.env.NEXT_PUBLIC_AZURE_TENANT_ID}`
-      : "https://login.microsoftonline.com/common",
-    redirectUri:
-      typeof window !== "undefined"
-        ? process.env.NEXT_PUBLIC_AZURE_REDIRECT_URI ?? `${window.location.origin}/azure-redirect`
-        : "",
-    postLogoutRedirectUri:
-      typeof window !== "undefined"
-        ? process.env.NEXT_PUBLIC_AZURE_LOGOUT_REDIRECT_URI ?? window.location.origin
-        : "",
+    clientId: "f93c1aaa-8074-43d6-bd7e-6f10935faf55",
+    authority: "https://login.microsoftonline.com/59f995ec-a4cf-4f58-aa70-b6a8f4764c1c/v2.0",
+    redirectUri: "http://localhost:3000",
+    postLogoutRedirectUri: "http://localhost:3000",
   },
   cache: {
     cacheLocation: "localStorage",
@@ -80,27 +73,38 @@ const msalConfig = {
   },
 };
 
-// Only construct MSAL in browser
-let msalInstance = null;
-if (typeof window !== "undefined") {
-  try {
-    msalInstance = new PublicClientApplication(msalConfig);
-    console.log("✅ MSAL instance created");
-  } catch (e) {
-    console.error("❌ msal init error:", e);
-  }
+// ---------------- Async MSAL Initialization ----------------
+function useMsalInstance() {
+  const [instance, setInstance] = useState(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const pca = new PublicClientApplication(msalConfig);
+
+    pca.initialize().then(() => {
+      console.log("✅ MSAL instance initialized");
+      setInstance(pca);
+    });
+  }, []);
+
+  return instance;
 }
 
+// ---------------- Root Layout ----------------
 export default function RootLayout({ children }) {
+  const msalInstance = useMsalInstance();
+
   return (
     <html lang="en">
       <head>
-        {/* ✅ Tailwind & Font Awesome Integration */}
-        <script
-          src="https://kit.fontawesome.com/a076d05399.js"
+        {/* ✅ FIX: Use CDN CSS instead of JS (no CORS issues) */}
+        <link
+          rel="stylesheet"
+          href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"
+          integrity="sha512-1ycn6Ica999/zD5Rz+M3eE5i6Nn8Qzv5TtN0I6D1S1d3AbyDvu1RtXhMzP9GxhtTzJ+kjWkJp4B1m1d5+1TPAw=="
           crossOrigin="anonymous"
-          async
-        ></script>
+          referrerPolicy="no-referrer"
+        />
         <title>Cloud Portal</title>
       </head>
       <body className="bg-gray-950 text-white antialiased min-h-screen">
@@ -110,7 +114,7 @@ export default function RootLayout({ children }) {
               <AuthProvider {...AWS_OIDC}>{children}</AuthProvider>
             </MsalProvider>
           ) : (
-            <AuthProvider {...AWS_OIDC}>{children}</AuthProvider>
+            <div className="text-center p-10">Initializing authentication...</div>
           )}
         </AuthProviderContextProvider>
       </body>

@@ -13,11 +13,11 @@ export default function Home() {
   const [user, setUser] = useState(null);
   const [particles, setParticles] = useState([]);
 
-  // 🧠 Helper: Normalize AWS / Azure user profile safely
+  
   const normalizeUser = (profile, source) => {
     if (!profile) return null;
 
-    // Detect UUID-style Cognito sub IDs
+    
     const isUUID = (str) =>
       typeof str === "string" &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
@@ -31,13 +31,13 @@ export default function Home() {
 
     const rawEmail = profile.email || "";
 
-    // 🧹 Clean up the display name
+    
     let name = rawName;
     if (!name || isUUID(name) || name === profile.sub || name.includes("@")) {
       name = rawEmail ? rawEmail.split("@")[0] : "User";
     }
 
-    // 🧹 Clean email
+    
     let email = "";
     if (rawEmail && rawEmail.includes("@")) {
       email = rawEmail;
@@ -60,7 +60,7 @@ export default function Home() {
     setParticles(generated);
   }, []);
 
-  // === Restore provider from storage ===
+  
   useEffect(() => {
     if (!provider && typeof window !== "undefined") {
       const p = localStorage.getItem("auth_provider");
@@ -69,72 +69,90 @@ export default function Home() {
   }, []);
 
   // === AWS STATE SYNC ===
-  useEffect(() => {
-    if (provider === "aws") {
-      if (awsAuth.isAuthenticated && awsAuth.user?.profile) {
-        const normalized = normalizeUser(awsAuth.user.profile, "AWS");
-        setUser(normalized);
-      } else if (!awsAuth.isLoading) {
+  // ===== AWS STATE SYNC =====
+useEffect(() => {
+  if (provider === "aws") {
+    if (awsAuth.isAuthenticated && awsAuth.user?.profile) {
+      const normalized = normalizeUser(awsAuth.user.profile, "AWS");
+      setUser(normalized);
+      localStorage.setItem("aws_user", JSON.stringify(normalized)); // ✅ persist
+    } else if (!awsAuth.isLoading) {
+      // 🧠 Try to restore from localStorage if session exists
+      const saved = localStorage.getItem("aws_user");
+      if (saved) {
+        setUser(JSON.parse(saved));
+      } else {
         setUser(null);
       }
     }
-  }, [provider, awsAuth.isAuthenticated, awsAuth.user, awsAuth.isLoading]);
+  }
+}, [provider, awsAuth.isAuthenticated, awsAuth.user, awsAuth.isLoading]);
 
   // === Azure Sync ===
   useEffect(() => {
-    if (provider !== "azure" || !instance) return;
+  if (provider !== "azure" || !instance) return;
 
-    const syncAzure = async () => {
-      try {
-        const response = await instance.handleRedirectPromise();
+  const syncAzure = async () => {
+    try {
+      const response = await instance.handleRedirectPromise();
 
-        if (response && response.account) {
-          instance.setActiveAccount(response.account);
-          localStorage.setItem("azure_user", JSON.stringify(response.account));
-          setUser(normalizeUser(response.account, "Azure"));
-          return;
-        }
-
-        const active =
-          instance.getActiveAccount() || instance.getAllAccounts()[0];
-        if (active) {
-          localStorage.setItem("azure_user", JSON.stringify(active));
-          setUser(normalizeUser(active, "Azure"));
-          return;
-        }
-
-        const saved = localStorage.getItem("azure_user");
-        if (saved) {
-          const u = JSON.parse(saved);
-          setUser(normalizeUser(u, "Azure"));
-        }
-      } catch (err) {
-        console.warn("Azure redirect handling error:", err);
-        const saved = localStorage.getItem("azure_user");
-        if (saved) {
-          const u = JSON.parse(saved);
-          setUser(normalizeUser(u, "Azure"));
-        }
+      if (response && response.account) {
+        instance.setActiveAccount(response.account);
+        localStorage.setItem("azure_user", JSON.stringify(response.account));
+        setUser({ ...normalizeUser(response.account, "Azure"), source: "Azure" });
+        return;
       }
-    };
 
-    syncAzure();
-  }, [provider, instance]);
+      // Try to restore from active account or local storage
+      const active = instance.getActiveAccount() || instance.getAllAccounts()[0];
+      if (active) {
+        localStorage.setItem("azure_user", JSON.stringify(active));
+        setUser({ ...normalizeUser(active, "Azure"), source: "Azure" });
+        return;
+      }
+
+      // Local storage fallback
+      const saved = localStorage.getItem("azure_user");
+      if (saved) {
+        const u = JSON.parse(saved);
+        setUser({ ...normalizeUser(u, "Azure"), source: "Azure" });
+      }
+    } catch (err) {
+      console.warn("Azure redirect handling error:", err);
+
+      // Final fallback to saved user
+      const saved = localStorage.getItem("azure_user");
+      if (saved) {
+        const u = JSON.parse(saved);
+        console.log("Azure account restored:", response?.account || active || u);
+
+        setUser({ ...normalizeUser(u, "Azure"), source: "Azure" });
+      }
+    }
+  };
+
+  syncAzure();
+}, [provider, instance]);
+
+
 
   // === Logout handler ===
   const handleLogout = async () => {
-    try {
-      const cognitoDomain = process.env.NEXT_PUBLIC_COGNITO_DOMAIN;
-      const clientId = process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID;
-      const logoutRedirectUri = encodeURIComponent(
-        process.env.NEXT_PUBLIC_LOGOUT_REDIRECT_URI + "?logout=success"
-      );
-      const logoutUrl = `${cognitoDomain}/logout?client_id=${clientId}&logout_uri=${logoutRedirectUri}`;
-      window.location.href = logoutUrl;
-    } catch (error) {
-      console.error("Logout error:", error);
-    }
-  };
+  try {
+    const cognitoDomain = process.env.NEXT_PUBLIC_COGNITO_DOMAIN;
+    const clientId = process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID;
+    const logoutRedirectUri = encodeURIComponent(
+      process.env.NEXT_PUBLIC_LOGOUT_REDIRECT_URI + "?logout=success"
+    );
+    const logoutUrl = `${cognitoDomain}/logout?client_id=${clientId}&logout_uri=${logoutRedirectUri}`;
+
+    localStorage.removeItem("aws_user"); // ✅ clear on logout
+
+    window.location.href = logoutUrl;
+  } catch (error) {
+    console.error("Logout error:", error);
+  }
+};
 
   // === AWS login handler ===
   const handleAWSLogin = async () => {
@@ -229,9 +247,10 @@ export default function Home() {
             </>
           ) : (
             <>
-              <h2 className="title success">
-                ✅ {user.source} Login Successful
-              </h2>
+                              <h2 className="title success">
+                  ✅ {user.source === "AWS" ? "AWS Login Successful" : "Azure Login Successful"}
+                </h2>
+
               {user.name && <p className="username">{user.name}</p>}
               {/* ✅ Show email only if it’s not redundant */}
               {user.email &&
