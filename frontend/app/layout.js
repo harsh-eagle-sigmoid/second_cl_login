@@ -101,7 +101,6 @@ export default function RootLayout({ children }) {
         <link
           rel="stylesheet"
           href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"
-          integrity="sha512-1ycn6Ica999/zD5Rz+M3eE5i6Nn8Qzv5TtN0I6D1S1d3AbyDvu1RtXhMzP9GxhtTzJ+kjWkJp4B1m1d5+1TPAw=="
           crossOrigin="anonymous"
           referrerPolicy="no-referrer"
         />

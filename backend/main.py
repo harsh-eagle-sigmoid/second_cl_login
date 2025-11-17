@@ -12,7 +12,13 @@ load_dotenv()
 
 app = FastAPI()
 
-origins = ["http://localhost:3000"]
+# CORS configuration - supports both localhost and Docker networking
+allowed_origins = os.getenv(
+    "ALLOWED_ORIGINS",
+    "http://localhost:3000,http://frontend:3000"
+).split(",")
+origins = [origin.strip() for origin in allowed_origins]
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
